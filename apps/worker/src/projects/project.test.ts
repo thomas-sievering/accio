@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { normalizeRemoteUrl, parseRemotes, repoKeyOf } from './repoIdentity.js';
+import { normalizeRemoteUrl, parseRemotes, remoteUrlFor, repoKeyOf } from './repoIdentity.js';
 import { addCheckout, removeCheckout, suggestProfile, type ProjectsData } from './project.js';
 import { samePath } from '../paths.js';
 
@@ -97,5 +97,19 @@ describe('checkouts', () => {
     const afterFirst = removeCheckout(two.data, one.checkout.id);
     expect(afterFirst.projects).toHaveLength(1);
     expect(removeCheckout(afterFirst, two.checkout.id)).toEqual(empty);
+  });
+});
+
+describe('remoteUrlFor', () => {
+  const from = 'github.com/thomas-sievering/hrc-agent-odoo';
+  const to = 'github.com/hrc-campus-agents/hrc-agent-odoo';
+  it('keeps the form of the remote it rewrites', () => {
+    expect(remoteUrlFor('https://github.com/Thomas-Sievering/hrc-agent-odoo.git', from, to)).toBe('https://github.com/hrc-campus-agents/hrc-agent-odoo.git');
+    expect(remoteUrlFor('https://github.com/thomas-sievering/hrc-agent-odoo', from, to)).toBe('https://github.com/hrc-campus-agents/hrc-agent-odoo');
+    expect(remoteUrlFor('git@github.com:thomas-sievering/hrc-agent-odoo.git', from, to)).toBe('git@github.com:hrc-campus-agents/hrc-agent-odoo.git');
+    expect(remoteUrlFor('ssh://git@github.com/thomas-sievering/hrc-agent-odoo/', from, to)).toBe('ssh://git@github.com/hrc-campus-agents/hrc-agent-odoo');
+  });
+  it('uses https for another host', () => {
+    expect(remoteUrlFor('git@github.com:me/app.git', 'github.com/me/app', 'gitlab.com/team/app')).toBe('https://gitlab.com/team/app.git');
   });
 });

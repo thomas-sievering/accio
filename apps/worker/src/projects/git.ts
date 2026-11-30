@@ -2,11 +2,11 @@ import { execFile } from 'node:child_process';
 import { mkdir, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
-import { maybeGit } from '../git.js';
+import { git, maybeGit } from '../git.js';
 import { samePath } from '../paths.js';
 import { UserError } from '../rpc/router.js';
 import type { FolderFacts } from './project.js';
-import { normalizeRemoteUrl, parseRemotes, repoKeyOf } from './repoIdentity.js';
+import { normalizeRemoteUrl, parseRemotes, remoteUrlFor, repoKeyOf } from './repoIdentity.js';
 
 const exec = promisify(execFile);
 /** Cloning runs while the asking machine waits; a large repository can take minutes. */
@@ -34,6 +34,23 @@ export async function remoteUrlOf(path: string, repoKey: string): Promise<string
   // As configured: `git remote -v` shows URLs after this machine's insteadOf rewrites.
   const urls = ((await maybeGit(path, 'config', '--get-regexp', '^remote\\..*\\.url$')) ?? '').split(/\r?\n/).map((line) => line.split(' ').slice(1).join(' '));
   return urls.find((url) => normalizeRemoteUrl(url) === repoKey) ?? httpsUrlOf(repoKey);
+}
+
+/**
+ * GLOSSARY: Project. Points each remote of a checkout that fetches `from` at `to`, for a repository moved
+ * on its host; whether any changed. A copy whose original was archived gets no redirect from the host.
+ */
+export async function pointRemotesAt(path: string, from: string, to: string): Promise<boolean> {
+  const lines = ((await maybeGit(path, 'config', '--get-regexp', '^remote\\..*\\.url$')) ?? '').split(/\r?\n/).filter(Boolean);
+  let changed = false;
+  for (const line of lines) {
+    const [key = '', ...rest] = line.split(' ');
+    const url = rest.join(' ');
+    if (normalizeRemoteUrl(url) !== from) continue;
+    await git(path, 'remote', 'set-url', key.replace(/^remote\./, '').replace(/\.url$/, ''), remoteUrlFor(url, from, to));
+    changed = true;
+  }
+  return changed;
 }
 
 /**

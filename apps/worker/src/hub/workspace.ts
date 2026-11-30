@@ -20,6 +20,7 @@ import { Spaces, refused } from '../spaces/spaces.js';
 import { NewHomes } from '../spaces/newHome.js';
 import { editSpaceTool } from '../spaces/editSpace.js';
 import { addProjectTool, githubRepoProblem } from '../projects/addProject.js';
+import { moveProjectTool } from '../projects/moveProject.js';
 import { SpaceContext } from '../spaces/spaceContext.js';
 import { SiblingThreads } from '../spaces/siblingThreads.js';
 import { MissingCheckouts } from '../spaces/missingCheckouts.js';
@@ -236,6 +237,12 @@ export async function openWorkspace(record: SavedHub, deps: WorkspaceDeps, slot:
     known: (repoKey) => projects.hubProject(repoKey) ?? projects.state().projects.find((p) => p.repoKey === repoKey),
     checkRepository: (repoKey, profileId) => githubRepoProblem(repoKey, (args) => machines.github.run(profileId, homedir(), args)),
     addRepository: (repoKey, profileId) => projects.addRepository(repoKey, profileId),
+    confirm: levelTool.confirm,
+  }), moveProjectTool({
+    projects: () => projects.view(),
+    profiles: () => profiles.all(),
+    checkRepository: (repoKey, profileId) => githubRepoProblem(repoKey, (args) => machines.github.run(profileId, homedir(), args)),
+    move: (from, to) => projects.move(from, to),
     confirm: levelTool.confirm,
   }));
   // GLOSSARY: Relay. The only answer for the thread and machine lists: other machines' threads join

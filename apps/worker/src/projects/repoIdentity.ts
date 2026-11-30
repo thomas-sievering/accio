@@ -58,3 +58,18 @@ export function parseRemotes(output: string): Remote[] {
   }
   return remotes;
 }
+
+/**
+ * A remote URL that fetched `from`, pointed at `to` in the same form (https or ssh, with its user and
+ * `.git`), for a repository moved on its host. Another host, or a form it can't rewrite, gets https.
+ */
+export function remoteUrlFor(url: string, from: string, to: string): string {
+  const [fromHost, ...fromPath] = from.split('/');
+  const [toHost, ...toPath] = to.split('/');
+  if (fromHost === toHost) {
+    const path = fromPath.join('/').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const next = url.trim().replace(new RegExp(`(?<=[/:])${path}(\\.git)?/*$`, 'i'), (_, git: string | undefined) => `${toPath.join('/')}${git ?? ''}`);
+    if (normalizeRemoteUrl(next) === to) return next;
+  }
+  return `https://${to}.git`;
+}

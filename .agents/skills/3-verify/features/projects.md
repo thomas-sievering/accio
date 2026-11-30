@@ -9,6 +9,7 @@ Users add a local folder to a profile. Folders sharing a git remote join one pro
 - `projects-group`: match separate local checkouts by git remote, and a folder of a repository the hub keeps from another machine (`Joins the existing project`, under the hub's profile).
 - `projects-profile`: choose/change profile while no threads exist; preserve it once used.
 - `projects-tool`: the `add_project` accio tool adds folders on the thread's machine, or repositories by remote alone, after the user allows it.
+- `projects-move-tool`: the `move_project` accio tool points a project at its repository's new place after the user allows it; checkouts are repointed and the project keeps its threads and space.
 - `projects-remove`: remove a checkout, explicitly confirm deletion of its threads when applicable.
 
 ## How to get to it (user POV)
@@ -34,6 +35,10 @@ Preconditions: healthy instance, a UI-created profile, and `fixture` from the ru
 ## add_project
 
 The `add_project` accio tool (`apps/worker/src/projects/addProject.ts`) adds `folders` and `repositories` after one confirmation card for all of them, one row per project (name, then remote and folder) with what they share, such as the profile, said once below. A folder is inspected with `checkouts.inspect` and added like `Add project`; a repository (key or remote URL) is checked with `gh repo view` as the profile's GitHub account (github.com only) and registered on the hub by `Projects.addRepository`, with no checkout, so it shows in New thread and is cloned when a thread starts in it. A repository Accio already knows keeps its project and profile; a new one takes the named profile, else for a folder the one suggested by profile folders, else the calling thread's. Known ones are skipped; declined or expired adds nothing. Check it with `npx vitest run apps/worker/src/projects/addProject.test.ts apps/worker/src/projects/addRepository.test.ts`; in a real app, ask a thread to add a disposable repository, allow the card, and require it in New thread's project list.
+
+## move_project
+
+The `move_project` accio tool (`apps/worker/src/projects/moveProject.ts`) moves one project, named by name or current key, to a repository's new key or URL after one confirmation card. The new repository is checked with `gh repo view` like `add_project`'s. `Projects.move` repoints this machine's checkout remotes that fetch the old key (keeping https or ssh form), renames the project on the hub (spaces and tool levels follow) and rekeys it here, keeping its id and threads; other machines follow the hub's rename in `followRenames` and repoint their checkouts too. Check it with `npx vitest run apps/worker/src/projects/moveProject.test.ts apps/worker/src/projects/move.test.ts`; in a real app, use a disposable repository moved between two owners, allow the card, and require the project's new name in Settings → Projects, its threads still listed, and `git remote get-url origin` naming the new repository.
 
 ## Gotchas
 

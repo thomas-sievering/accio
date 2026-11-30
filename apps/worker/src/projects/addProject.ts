@@ -127,7 +127,7 @@ export function addProjectTool(deps: AddProjectDeps) {
 }
 
 /** github.com/owner/repo, or any remote URL of it, as its project key. */
-function repoKeyOf(wanted: string): string {
+export function repoKeyOf(wanted: string): string {
   const key = normalizeRemoteUrl(/^[^:/]+\.[^:/]+\//.test(wanted) ? `https://${wanted}` : wanted);
   if (!key || key.split('/').length < 3) throw new UserError(`${wanted} is not a repository. Give its key, such as github.com/owner/repo, or its remote URL.`);
   return key;

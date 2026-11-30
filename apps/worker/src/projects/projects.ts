@@ -6,7 +6,7 @@ import type { Machines } from '../machine/machine.js';
 import type { Broadcast, Router } from '../rpc/router.js';
 import { UserError } from '../rpc/router.js';
 import { JsonFile } from '@accio/persistence';
-import { cloneInto, inspectFolder, remoteUrlOf } from './git.js';
+import { cloneInto, inspectFolder, pointRemotesAt, remoteUrlOf } from './git.js';
 import { samePath } from '../paths.js';
 import {
   addCheckout,
@@ -180,14 +180,17 @@ export class Projects {
   /**
    * GLOSSARY: Project. A repository renamed or moved on its host keeps its project, threads and spaces.
    * Once per run, a checkout whose remote now names another repository moves its project there, on the
-   * hub too; a rename another machine made is taken over here, even while this checkout's remote still
-   * uses the old name, which the host redirects.
+   * hub too; a rename another machine made is taken over here, and this checkout's remote is pointed at
+   * the new repository, since a copy whose original was archived gets no redirect.
    */
   private async followRenames() {
     const renames = this.hub.renames();
     for (const project of this.data.projects) {
       const to = project.repoKey && renames[project.repoKey];
-      if (to && to !== project.repoKey) await this.rekey(project.id, to);
+      if (!to || to === project.repoKey) continue;
+      const checkout = await checkoutHere(this.data, project);
+      if (checkout) await pointRemotesAt(checkout.path, project.repoKey!, to).catch((error) => console.error('[projects] could not repoint the checkout', error));
+      await this.rekey(project.id, to);
     }
     if (this.remotesChecked) return;
     this.remotesChecked = true;
@@ -204,6 +207,29 @@ export class Projects {
       }
       await this.rekey(project.id, to);
     }
+  }
+
+  /**
+   * GLOSSARY: Project. The move_project accio tool's change: a project whose repository was renamed or
+   * moved on its host, such as to an organization, follows it. This machine's checkout fetches from the
+   * new repository, and the hub moves the project with its spaces and tool levels; other machines
+   * follow. Threads keep their project. Returns the project's new name and the checkout repointed.
+   */
+  async move(from: string, to: string): Promise<{ name: string; checkout?: string }> {
+    const local = this.data.projects.find((p) => p.repoKey === from);
+    if (!local && !this.hubProject(from)) throw new UserError(`${from} is not a project.`);
+    if (from === to) throw new UserError(`${from} already uses that repository.`);
+    if (this.data.projects.some((p) => p.repoKey === to) || this.hubProject(to)) throw new UserError(`${to} is already a project, so ${from} can't move there.`);
+    const checkout = await checkoutHere(this.data, local);
+    if (checkout) await pointRemotesAt(checkout.path, from, to).catch((error: Error) => { throw new UserError(`Could not repoint ${checkout.path}: ${error.message}`); });
+    const name = projectNameFor({ root: '', repoKey: to });
+    if (this.hub.list()) {
+      await this.hub.rename(from, to, name).catch((error: Error) => {
+        throw new UserError(`The hub could not move the project: ${error.message}${checkout ? ` ${checkout.path} already fetches from ${to}; Accio moves the project when it next starts.` : ''}`);
+      });
+    }
+    if (local) await this.rekey(local.id, to);
+    return { name, ...(checkout ? { checkout: checkout.path } : {}) };
   }
 
   /** Gives a project its repository's new key and the name that goes with it. */
