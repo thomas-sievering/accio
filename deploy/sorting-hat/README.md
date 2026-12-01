@@ -54,6 +54,7 @@ alone.
 | --- | --- | --- |
 | You in a browser: the dashboard and its `/api/` calls | `https://sortinghat.mediatom.cc/` | Cloudflare Access (your email), then the Access token is checked again by the Sorting Hat |
 | Claude Code, pi (pi-claude-bridge), Codex, Accio's threads | `https://sortinghat.mediatom.cc/v1/…`, `/openai/…` | Access bypassed; a hat key |
+| An app showing its house's limits, such as accio-rethink's backend | `https://sortinghat.mediatom.cc/v1/hat/limits` | Access bypassed; a hat key |
 | The hub, managing accounts, houses and hat keys | `http://sorting-hat:47330/api/…` on `media_server_default` | the admin token; never leaves the server |
 
 The hub reaches the Sorting Hat over the Docker network, by its alias
@@ -78,7 +79,8 @@ application replaces the general one's policies rather than adding to them. A pa
 2. **Sorting Hat model routes** (self-hosted): `sortinghat.mediatom.cc/v1/*` and
    `sortinghat.mediatom.cc/openai/*`. Policy: Bypass, Include Everyone.
    - `/v1/*` holds the Anthropic routes Claude Code calls: `POST /v1/messages`,
-     `POST /v1/messages/count_tokens`, `GET /v1/models`.
+     `POST /v1/messages/count_tokens`, `GET /v1/models`, and the Sorting Hat's own
+     `GET /v1/hat/limits` for a hat key's house's limits.
    - `/openai/*` holds the ChatGPT routes Codex calls: `POST /openai/responses`,
      `POST /openai/responses/compact`, and whatever else Codex sends below `/openai/`.
 

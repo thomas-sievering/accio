@@ -6,10 +6,12 @@ import { anthropicList, openaiList, openaiModel, type AnthropicModel } from './m
 import type { CodexModel } from './openaiAuth.js';
 import type { UsageEntry } from './usage.js';
 import { usageTap, type Reported } from './usageTap.js';
-import type { Fetch, ProviderId } from './types.js';
+import type { AccountLimitsView, Fetch, ProviderId } from './types.js';
 
 const ANTHROPIC_API = 'https://api.anthropic.com';
 const OAUTH_BETA = 'oauth-2025-04-20';
+/** The Sorting Hat's own route for the limits of a hat key's house; answered here, never forwarded. */
+const HAT_LIMITS = '/v1/hat/limits';
 
 /** Headers that belong to one hop, or that carry the caller's credentials. */
 const DROP_REQUEST = new Set([
@@ -49,6 +51,8 @@ export interface Forwarding {
   codexModels(houseId: string): CodexModel[];
   /** Counts one model request's tokens. */
   recordUsage(entry: UsageEntry): void;
+  /** The last known limits of the house's accounts, without reading them again. */
+  houseLimits(houseId: string): AccountLimitsView[];
 }
 
 export type ForwardingOptions = { accounts: Forwarding; upstream?: string; fetchImpl?: Fetch; openaiUpstream?: string; openaiFetch?: Fetch };
@@ -75,6 +79,10 @@ export function forwardModelRequests({ accounts, upstream = ANTHROPIC_API, fetch
     const key = keyOf(req);
     const house = key ? accounts.houseForKey(key) : undefined;
     if (!house) return sendError(res, 401, 'authentication_error', 'Unknown or revoked hat key');
+    if ((req.url ?? '/').split('?')[0] === HAT_LIMITS) {
+      if (req.method !== 'GET') return sendError(res, 405, 'invalid_request_error', `${req.method} is not allowed on ${HAT_LIMITS}`);
+      return sendJson(res, accounts.houseLimits(house.id));
+    }
     const listing = modelListing(req.url ?? '/');
     if (listing) return listModels(req, res, house.id, listing);
     if (req.url?.startsWith('/openai/')) return handleOpenAI(req, res, house);

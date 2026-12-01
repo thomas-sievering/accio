@@ -8,6 +8,7 @@ The Sorting Hat holds provider accounts, groups them into **houses** and issues
 | `GET /healthz` | anyone | `{"ok":true}` while the server runs |
 | `/api/...` | the admin token, or the dashboard | the management API below |
 | `GET /`, `/dashboard/...` | the dashboard's visitor | the dashboard (README.md, "Dashboard") |
+| `GET /v1/hat/limits` | a hat key | the [limits of its house's accounts](#limits-for-a-hat-key) |
 | every other path | a hat key | model routes, forwarded to the house's account in use |
 
 All bodies are JSON (`content-type: application/json`). Ids are opaque strings.
@@ -309,8 +310,8 @@ account in use and forwards the request unchanged otherwise. It changes no
 model, prompt or tool. The [image routes](#images) are the one exception: the
 Sorting Hat answers them itself with a ChatGPT request of its own.
 
-- **Anthropic**: any path other than those above, the [model lists](#models) and
-  the dashboard (`/` and `/dashboard/`), such as `POST /v1/messages`
+- **Anthropic**: any path other than those above, the [model lists](#models),
+  [`/v1/hat/limits`](#limits-for-a-hat-key) and the dashboard (`/` and `/dashboard/`), such as `POST /v1/messages`
   and `POST /v1/messages/count_tokens`, goes to `https://api.anthropic.com` with
   the Claude account's OAuth token. Claude subscriptions may only be used through
   the real Claude Code, so point Claude Code (or a tool that runs it) here.
@@ -350,6 +351,27 @@ signed-in account at the provider gets an empty list, and an unknown model 404.
 - **ChatGPT**: the account's model catalog, as its Codex app-server reports it:
   read at sign-in and again each time the Sorting Hat starts. `created` is 0,
   since ChatGPT reports no creation time.
+
+### Limits for a hat key
+
+An app holding only a hat key, not the admin token, can show the limits of its
+house's accounts, such as their 5-hour and weekly windows.
+
+| Method and path | Answer |
+| --- | --- |
+| `GET /v1/hat/limits` | `Limits[]` ([Limits](#limits)), the last known for each account of the key's house, in the house's order |
+
+- The Sorting Hat answers it itself; nothing is forwarded, and nothing is read
+  from the providers for it. The limits are those `GET /api/limits` shows, kept
+  current by the house's own requests (each account read at most about every
+  five minutes) and by refreshes through the management API. An account not read
+  yet is `idle` with no snapshot.
+- Only the house's accounts are listed, by id and provider, with nothing about
+  other houses or the accounts' names and sign-ins.
+- It takes the key as the other model routes do, and an unknown or revoked key,
+  or one whose house was deleted, gets the same 401. Only `GET` is allowed (405).
+  It lives under `/v1/` so it is reachable wherever the model routes are, such as
+  past Cloudflare Access.
 
 ### Images
 

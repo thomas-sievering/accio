@@ -159,6 +159,18 @@ curl -s -H "Authorization: Bearer <hat key>" $HAT/openai/models
 
 See [API.md](API.md#models) for where each list comes from.
 
+### Limits
+
+With a hat key, `GET /v1/hat/limits` shows the last known limits of the house's
+accounts, such as their 5-hour and weekly windows, in the shape of
+`GET /api/limits`, without the admin token:
+
+```sh
+curl -s -H "x-api-key: <hat key>" $HAT/v1/hat/limits
+```
+
+See [API.md](API.md#limits-for-a-hat-key).
+
 ### Images
 
 With a hat key, `POST /openai/images/generations` and `/openai/images/edits`
