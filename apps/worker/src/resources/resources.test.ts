@@ -115,6 +115,19 @@ describe('hub resource management', () => {
     await expect.poll(() => harness.runs.length).toBe(1);
     expect(Object.keys(harness.runs[0]!.mcps ?? {}).filter(id => id !== 'accio').sort()).toEqual(['everyone', 'mine']);
   });
+  it('keeps saving an MCP server whose scope names a project removed since', async () => {
+    const t = await startTestApp({ harness: new FakeHarness() }); stop = t.stop;
+    const c = await t.connect(); await c.signedIn('Personal');
+    const project = join(t.home, 'gone'); await mkdir(project);
+    const checkout = await c.call('checkouts.add', { path: project, profileId: 'personal' });
+    const key = `local:${checkout.projectId}`;
+    const server = { id: 'mobbin', name: 'Mobbin', transport: 'stdio' as const, command: 'node', args: [], auth: 'none' as const };
+    await c.call('mcp.save', { ...server, scope: { ...optionalScope(), projectKeys: [key] } });
+    await c.call('checkouts.remove', { id: checkout.id, deleteThreads: true });
+    // add_mcp merges the old scope into the new level, so the removed project comes back with it.
+    const saved = await c.call('mcp.save', { ...server, scope: { ...optionalScope(), profileIds: ['personal'], projectKeys: [key] } });
+    expect(saved.scope.profileIds).toEqual(['personal']);
+  });
   it('imports real Git skills, applies project scope and copies without overwriting project content', async () => {
     const harness = new FakeHarness(); const t = await startTestApp({ harness }); stop = t.stop;
     const c = await t.connect(); await c.signedIn('Personal');
