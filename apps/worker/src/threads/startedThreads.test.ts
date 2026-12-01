@@ -79,10 +79,16 @@ it('settles a started thread, on another machine too, and refuses one already se
   expect(again.settle).not.toHaveBeenCalled();
 });
 
-it('is offered only to a thread that has started threads', () => {
+it('offers deliver_thread only to a thread that has started threads, and settle_thread to every thread', () => {
   const { deliverTool, settleTool } = setup(thread({}));
-  for (const tool of [deliverTool, settleTool]) {
-    expect(tool.available?.('caller', {})).toBe(true);
-    expect(tool.available?.('w1', {})).toBe(false);
-  }
+  expect(deliverTool.available?.('caller', {})).toBe(true);
+  expect(deliverTool.available?.('w1', {})).toBe(false);
+  expect(settleTool.available).toBeUndefined();
+});
+
+it('settles the calling thread itself when no thread is named', async () => {
+  const { settleTool, settle } = setup(thread({}));
+  settle.mockResolvedValueOnce(thread({ id: 'caller', title: 'Coordinate', status: 'running', workspace: undefined, settledAt: '2026-11-23T10:00:00Z' }));
+  expect(await settleTool.call({}, context)).toBe('Settled "Coordinate" (@coordinate-caller). This turn still runs to its end; a new message reopens the thread.');
+  expect(settle).toHaveBeenCalledWith('caller');
 });

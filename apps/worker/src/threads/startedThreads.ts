@@ -17,6 +17,13 @@ export type StartedThreadsDeps = {
   settle: (threadId: string) => Promise<ThreadView>;
 };
 
+/** The calling thread, which must run on this machine. */
+function callerThread(deps: StartedThreadsDeps, callerId: string): ThreadView {
+  const caller = deps.threads().find((t) => t.id === callerId && !t.machine);
+  if (!caller) throw new Error('This thread is not on this machine.');
+  return caller;
+}
+
 const threadInput = z.string().trim().min(1).max(200).describe("The thread, by the id start_thread returned or its handle, such as '@fix-login-redirect-3f2a9c'.");
 
 /**
@@ -25,8 +32,7 @@ const threadInput = z.string().trim().min(1).max(200).describe("The thread, by t
  */
 function startedThread(deps: StartedThreadsDeps, callerId: string, handle: string): ThreadView {
   const all = deps.threads();
-  const caller = all.find((t) => t.id === callerId && !t.machine);
-  if (!caller) throw new Error('This thread is not on this machine.');
+  const caller = callerThread(deps, callerId);
   const readable = all.filter((t) => t.profileId === caller.profileId || (t.startedBy?.threadId === callerId));
   const found = findMentionedThread(readable, handle);
   if (!found) throw new UserError(`No thread ${handle}. Use the id start_thread returned, or the thread's handle.`);
@@ -66,7 +72,7 @@ function delivered(t: ThreadView, mode: DeliveryMode): string {
 
 /**
  * GLOSSARY: Ship, Prepare for review, Settle. A coordinating thread delivers and settles the threads
- * it started, through the same calls as the composer's Ship button and the sidebar's Settle, so
+ * it started, and any thread settles itself when asked, through the same calls as the composer's Ship button and the sidebar's Settle, so
  * delivery policy, Git proof and availability stay with their owners.
  */
 export function startedThreadTools(deps: StartedThreadsDeps) {
@@ -92,18 +98,20 @@ export function startedThreadTools(deps: StartedThreadsDeps) {
     }),
     accioTool({
       name: SETTLE_THREAD_TOOL,
-      description: 'Settle a thread you started with start_thread, as the sidebar does: it is marked done and leaves the inbox, stays readable, and reopens when someone writes to it. Its Wait stops. '
+      description: 'Settle (close) this thread, or a thread you started with start_thread, as the sidebar does: it is marked done and leaves the inbox, stays readable, and reopens when someone writes to it. Its Wait stops. '
+        + 'Leave out thread to settle this one; do that only when the user asks you to close or settle it. This turn still runs to its end. '
         + 'Its worktree is released only when it holds no work; one with commits, changes, a delivery or a running preview stays allocated. '
         + 'A thread you delivered with deliver_thread settles by itself once its delivery is verified.',
-      available,
-      input: { thread: threadInput },
+      input: { thread: threadInput.optional().describe("A thread you started, by the id start_thread returned or its handle, such as '@fix-login-redirect-3f2a9c'. Leave out to settle this thread.") },
       call: async ({ thread: handle }, { threadId }) => {
-        const target = startedThread(deps, threadId, handle);
+        const target = handle ? startedThread(deps, threadId, handle) : callerThread(deps, threadId);
         if (target.settledAt) throw new UserError(`${name(target)} is already settled.`);
         const settled = await deps.settle(target.id);
         const worktree = settled.workspace && !settled.workspace.releasedAt
           ? ' Its worktree is released if it holds no work; otherwise it stays allocated.' : '';
-        return `Settled ${name(settled)}.${worktree}${settled.status === 'running' ? ' Its running turn continues; settling does not stop it.' : ''}`;
+        const running = settled.id === threadId ? ' This turn still runs to its end; a new message reopens the thread.'
+          : settled.status === 'running' ? ' Its running turn continues; settling does not stop it.' : '';
+        return `Settled ${name(settled)}.${worktree}${running}`;
       },
     }),
   ];
