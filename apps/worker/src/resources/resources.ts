@@ -110,11 +110,11 @@ export class ResourceManager {
   private announce() { this.broadcast('resources.changed', this.state()); }
   private tool(id: string) { const tool = this.state().tools.find(t => t.id === id); if (!tool) throw new Error('No such tool'); return tool; }
   private local(machineId?: string) { if (machineId && machineId !== this.machineId) throw new Error('This machine must be online locally; remote execution is not available yet'); }
-  /** A space deleted since stays selected harmlessly; only newly chosen ones must exist. */
+  /** A space or project removed since stays selected harmlessly; only newly chosen ones must exist. */
   private checkScope(scope: ResourceScope, before?: ResourceScope) {
     for (const id of scope.profileIds) this.profiles.require(id);
     const keys = new Set(this.projects.state().projects.map(projectKey));
-    if (scope.projectKeys.some(key => !keys.has(key))) throw new Error('No such project');
+    if (scope.projectKeys.some(key => !keys.has(key) && !before?.projectKeys.includes(key))) throw new Error('No such project');
     const spaces = new Set(this.spaces().map(space => space.id));
     if (scope.spaceIds.some(id => !spaces.has(id) && !before?.spaceIds.includes(id))) throw new Error('No such space');
   }
