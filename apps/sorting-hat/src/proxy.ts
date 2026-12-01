@@ -52,8 +52,11 @@ export interface Forwarding {
   /** Counts one model request's tokens. */
   recordUsage(entry: UsageEntry): void;
   /** The last known limits of the house's accounts, without reading them again. */
-  houseLimits(houseId: string): AccountLimitsView[];
+  houseLimits(houseId: string): HatLimitsView[];
 }
+
+/** An account's last known limits as a hat key sees them: with its name, and whether its house uses it now at its provider. */
+export type HatLimitsView = AccountLimitsView & { name: string; inUse: boolean };
 
 export type ForwardingOptions = { accounts: Forwarding; upstream?: string; fetchImpl?: Fetch; openaiUpstream?: string; openaiFetch?: Fetch };
 export type RequestHandler = (req: IncomingMessage, res: ServerResponse) => void;

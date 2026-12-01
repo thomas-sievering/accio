@@ -359,15 +359,26 @@ house's accounts, such as their 5-hour and weekly windows.
 
 | Method and path | Answer |
 | --- | --- |
-| `GET /v1/hat/limits` | `Limits[]` ([Limits](#limits)), the last known for each account of the key's house, in the house's order |
+| `GET /v1/hat/limits` | `HatLimits[]`, the last known for each account of the key's house, in the house's order |
+
+```
+HatLimits = Limits & { name, inUse: boolean }
+```
+
+[Limits](#limits) are as `GET /api/limits` shows them. `name` is the account's
+name. `inUse` is true for the account the house would use for its next request
+at that provider right now (`inUse` of [`GET /api/houses/{id}`](#houses)), so at
+most one per provider: a house with Claude and ChatGPT accounts can have one of
+each in use. It follows the choice as limits change, such as moving to the next
+account once one has 5% or less left in a window.
 
 - The Sorting Hat answers it itself; nothing is forwarded, and nothing is read
   from the providers for it. The limits are those `GET /api/limits` shows, kept
   current by the house's own requests (each account read at most about every
   five minutes) and by refreshes through the management API. An account not read
   yet is `idle` with no snapshot.
-- Only the house's accounts are listed, by id and provider, with nothing about
-  other houses or the accounts' names and sign-ins.
+- Only the house's accounts are listed, by id, name and provider, with nothing
+  about other houses or the accounts' emails, organizations and sign-ins.
 - It takes the key as the other model routes do, and an unknown or revoked key,
   or one whose house was deleted, gets the same 401. Only `GET` is allowed (405).
   It lives under `/v1/` so it is reachable wherever the model routes are, such as

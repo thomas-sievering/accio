@@ -163,7 +163,9 @@ See [API.md](API.md#models) for where each list comes from.
 
 With a hat key, `GET /v1/hat/limits` shows the last known limits of the house's
 accounts, such as their 5-hour and weekly windows, in the shape of
-`GET /api/limits`, without the admin token:
+`GET /api/limits`, without the admin token. Each also has the account's `name`,
+and `inUse` marks the account the house uses for its next request at that
+provider:
 
 ```sh
 curl -s -H "x-api-key: <hat key>" $HAT/v1/hat/limits
