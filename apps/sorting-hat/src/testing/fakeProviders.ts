@@ -22,10 +22,13 @@ export function fakeAnthropicAuth() {
   const modelRequests: Headers[] = [];
   /** The refresh token of every refresh. */
   const refreshed: string[] = [];
+  /** The token of every usage read. */
+  const usageReads: string[] = [];
   /** Access and refresh tokens Anthropic refuses. */
   const ended = new Set<string>();
   const fetch: Fetch = async (url, init) => {
     if (String(url) === 'https://api.anthropic.com/api/oauth/usage') {
+      usageReads.push(new Headers(init?.headers).get('authorization')!.slice('Bearer '.length));
       if (ended.has(new Headers(init?.headers).get('authorization')!.slice('Bearer '.length))) return Response.json({ type: 'error' }, { status: 401 });
       return Response.json(usage[new Headers(init?.headers).get('authorization')!.slice('Bearer '.length)] ?? {});
     }
@@ -46,7 +49,7 @@ export function fakeAnthropicAuth() {
     if (body.code === 'ended') { ended.add(`token-${n}`); ended.add(`refresh-${n}`); }
     return Response.json({ access_token: `token-${n}`, refresh_token: `refresh-${n}`, expires_in: 3600, account: { uuid: `claude-${n}`, email_address: `claude-${n}@example.com` } });
   };
-  return { fetch, usage, models, modelRequests, refreshed, ended };
+  return { fetch, usage, usageReads, models, modelRequests, refreshed, ended };
 }
 
 /**

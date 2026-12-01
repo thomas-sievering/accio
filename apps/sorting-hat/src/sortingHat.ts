@@ -427,6 +427,16 @@ export class SortingHat implements Forwarding {
     return this.limits.views();
   }
 
+  /**
+   * The last known limits of the house's accounts, in its order, as a hat key
+   * may see them; nothing is read again for it (GET /v1/hat/limits).
+   */
+  houseLimits(houseId: string): AccountLimitsView[] {
+    const ids = new Set(this.requireHouse(houseId).accountIds);
+    const views = this.limits.views().filter((v) => ids.has(v.accountId));
+    return [...ids].flatMap((id) => views.find((v) => v.accountId === id) ?? []);
+  }
+
   refreshLimits(ids = this.accounts.map((a) => a.id), force = false) {
     for (const id of ids) this.requireAccount(id);
     return this.limits.refresh(ids, force);

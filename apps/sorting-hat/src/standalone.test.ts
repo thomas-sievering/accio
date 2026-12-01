@@ -169,6 +169,48 @@ describe('the standalone Sorting Hat', () => {
     expect(await api('GET', 'hat-keys')).toEqual([expect.objectContaining({ id: personalKey.id, revokedAt: expect.any(String) })]);
   });
 
+  it('shows a hat key the last known limits of its own house’s accounts only, reading nothing for it', async () => {
+    const { hat, api, auth, anthropic, chatgpt, claudeAccount } = await start();
+    const mine = await claudeAccount('Mine');
+    const work = await claudeAccount('Work');
+    const spare = await api('POST', 'accounts', { name: 'Spare', providerId: 'anthropic' });
+    const personal = await api('POST', 'houses', { name: 'Personal', accounts: { anthropic: [spare.id, mine.id] } });
+    const hrc = await api('POST', 'houses', { name: 'HRC', id: 'hrc', accounts: { anthropic: [work.id] } });
+    const personalKey = await api('POST', 'hat-keys', { houseId: personal.id, name: 'rethink' });
+    const hrcKey = await api('POST', 'hat-keys', { houseId: hrc.id, name: 'rethink at work' });
+    auth.usage['token-1'] = { five_hour: { utilization: 42, resets_at: '2026-12-01T15:00:00Z' }, seven_day: { utilization: 7, resets_at: '2026-12-05T00:00:00Z' } };
+    await api('POST', 'limits/refresh', { accountIds: [mine.id] });
+    const reads = auth.usageReads.length;
+    const limits = (key: string, init: RequestInit = {}, header: 'authorization' | 'x-api-key' = 'authorization') =>
+      fetch(`${hat.url}/v1/hat/limits`, { ...init, headers: { [header]: header === 'authorization' ? `Bearer ${key}` : key } });
+
+    // In the house's order, the same views as the management API's, and nothing about HRC's Work.
+    const all: { accountId: string }[] = await api('GET', 'limits');
+    const res = await limits(personalKey.secret);
+    expect(res.status).toBe(200);
+    const seen = await res.json();
+    expect(seen).toEqual([spare.id, mine.id].map((id) => all.find((v) => v.accountId === id)));
+    expect(seen[1]).toMatchObject({ status: 'ready', snapshot: { windows: expect.arrayContaining([expect.objectContaining({ kind: 'session', usedPercent: 42 })]) } });
+    expect(seen[0]).toMatchObject({ status: 'signedOut', snapshot: null });
+    expect(JSON.stringify(seen)).not.toContain(work.id);
+    expect(await (await limits(personalKey.secret, {}, 'x-api-key')).json()).toEqual(seen);
+    expect(await (await limits(hrcKey.secret)).json()).toEqual([expect.objectContaining({ accountId: work.id, status: 'idle' })]);
+
+    for (const key of ['', 'hat-unknown', hrcKey.id, hat.adminToken]) {
+      const refused = await limits(key);
+      expect(refused.status).toBe(401);
+      expect(await refused.json()).toMatchObject({ error: { type: 'authentication_error', message: 'Unknown or revoked hat key' } });
+    }
+    expect((await limits(personalKey.secret, { method: 'POST' })).status).toBe(405);
+    await api('POST', `hat-keys/${personalKey.id}/revoke`);
+    expect((await limits(personalKey.secret)).status).toBe(401);
+
+    // Answered from what the Sorting Hat already knew: no limits read, nothing forwarded.
+    expect(auth.usageReads).toHaveLength(reads);
+    expect(anthropic.seen).toHaveLength(0);
+    expect(chatgpt.seen).toHaveLength(0);
+  });
+
   it('forwards large image-bearing requests unchanged and refuses bodies over the limit with 413', async () => {
     const { api, hat, anthropic, chatgpt, codex, claudeAccount } = await start();
     const mine = await claudeAccount('Mine');
