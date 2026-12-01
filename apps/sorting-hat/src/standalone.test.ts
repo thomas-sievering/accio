@@ -170,31 +170,55 @@ describe('the standalone Sorting Hat', () => {
   });
 
   it('shows a hat key the last known limits of its own house’s accounts only, reading nothing for it', async () => {
-    const { hat, api, auth, anthropic, chatgpt, claudeAccount } = await start();
+    vi.useFakeTimers({ toFake: ['Date'] });
+    cleanup.push(async () => vi.useRealTimers());
+    const { hat, api, auth, anthropic, chatgpt, codex, claudeAccount } = await start();
     const mine = await claudeAccount('Mine');
     const work = await claudeAccount('Work');
+    const backup = await claudeAccount('Backup');
     const spare = await api('POST', 'accounts', { name: 'Spare', providerId: 'anthropic' });
-    const personal = await api('POST', 'houses', { name: 'Personal', accounts: { anthropic: [spare.id, mine.id] } });
+    const gpt = await api('POST', 'accounts', { name: 'My ChatGPT', providerId: 'openai' });
+    const device = await api('POST', `accounts/${gpt.id}/sign-in`, { flow: 'device' });
+    await codex.latest.complete('chatgpt-personal');
+    expect(await api('GET', `sign-ins/${device.signInId}`)).toMatchObject({ status: 'complete' });
+    const personal = await api('POST', 'houses', { name: 'Personal', accounts: { anthropic: [spare.id, mine.id, backup.id], openai: [gpt.id] } });
     const hrc = await api('POST', 'houses', { name: 'HRC', id: 'hrc', accounts: { anthropic: [work.id] } });
     const personalKey = await api('POST', 'hat-keys', { houseId: personal.id, name: 'rethink' });
     const hrcKey = await api('POST', 'hat-keys', { houseId: hrc.id, name: 'rethink at work' });
-    auth.usage['token-1'] = { five_hour: { utilization: 42, resets_at: '2026-12-01T15:00:00Z' }, seven_day: { utilization: 7, resets_at: '2026-12-05T00:00:00Z' } };
+    const inHours = (h: number) => new Date(Date.now() + h * 3_600_000).toISOString();
+    const usage = (session: number) => ({ five_hour: { utilization: session, resets_at: inHours(2) }, seven_day: { utilization: 7, resets_at: inHours(72) } });
+    auth.usage['token-1'] = usage(42);
     await api('POST', 'limits/refresh', { accountIds: [mine.id] });
-    const reads = auth.usageReads.length;
+    let reads = auth.usageReads.length;
     const limits = (key: string, init: RequestInit = {}, header: 'authorization' | 'x-api-key' = 'authorization') =>
       fetch(`${hat.url}/v1/hat/limits`, { ...init, headers: { [header]: header === 'authorization' ? `Bearer ${key}` : key } });
 
-    // In the house's order, the same views as the management API's, and nothing about HRC's Work.
+    // In the house's order, the management API's views with each account's name and whether
+    // the house uses it now, one per provider; nothing about HRC's Work.
     const all: { accountId: string }[] = await api('GET', 'limits');
     const res = await limits(personalKey.secret);
     expect(res.status).toBe(200);
     const seen = await res.json();
-    expect(seen).toEqual([spare.id, mine.id].map((id) => all.find((v) => v.accountId === id)));
+    const expected = (views: { accountId: string }[], inUse: string[]) => [spare, mine, backup, gpt].map((a) => ({ ...views.find((v) => v.accountId === a.id), name: a.name, inUse: inUse.includes(a.id) }));
+    expect(seen).toEqual(expected(all, [mine.id, gpt.id]));
+    expect((await api('GET', `houses/${personal.id}`)).inUse).toEqual({ anthropic: mine.id, openai: gpt.id });
+    expect(JSON.stringify(seen)).not.toMatch(/email|organization/);
     expect(seen[1]).toMatchObject({ status: 'ready', snapshot: { windows: expect.arrayContaining([expect.objectContaining({ kind: 'session', usedPercent: 42 })]) } });
     expect(seen[0]).toMatchObject({ status: 'signedOut', snapshot: null });
     expect(JSON.stringify(seen)).not.toContain(work.id);
     expect(await (await limits(personalKey.secret, {}, 'x-api-key')).json()).toEqual(seen);
-    expect(await (await limits(hrcKey.secret)).json()).toEqual([expect.objectContaining({ accountId: work.id, status: 'idle' })]);
+    expect(await (await limits(hrcKey.secret)).json()).toEqual([expect.objectContaining({ accountId: work.id, name: 'Work', status: 'idle', inUse: true })]);
+
+    // Mine is down to 4% of its 5-hour window, so the house moves to Backup, and the key sees it.
+    auth.usage['token-1'] = usage(96);
+    // Past the cooldown between two reads of one account's limits.
+    vi.setSystemTime(Date.now() + 10_000);
+    await api('POST', 'limits/refresh', { accountIds: [mine.id], force: true });
+    reads = auth.usageReads.length;
+    const switched = await (await limits(personalKey.secret)).json();
+    expect(switched).toEqual(expected(await api('GET', 'limits'), [backup.id, gpt.id]));
+    expect(switched[1]).toMatchObject({ accountId: mine.id, inUse: false, snapshot: { windows: expect.arrayContaining([expect.objectContaining({ kind: 'session', usedPercent: 96 })]) } });
+    expect((await api('GET', `houses/${personal.id}`)).inUse.anthropic).toBe(backup.id);
 
     for (const key of ['', 'hat-unknown', hrcKey.id, hat.adminToken]) {
       const refused = await limits(key);

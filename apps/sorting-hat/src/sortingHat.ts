@@ -20,7 +20,7 @@ import { OpenAIAuth } from './openaiAuth.js';
 import { AccountLimits, LimitsReadError } from './limits.js';
 import { anthropicLimits, openaiLimits, retryAfterMs } from './providerLimits.js';
 import { chooseAccount } from './accountChoice.js';
-import type { Forwarding } from './proxy.js';
+import type { Forwarding, HatLimitsView } from './proxy.js';
 import { ClaudeModelLists, type AnthropicModel } from './models.js';
 import { USAGE_FILE, UsageLedger, type UsageEntry, type UsageQuery, type UsageReport } from './usage.js';
 
@@ -429,12 +429,22 @@ export class SortingHat implements Forwarding {
 
   /**
    * The last known limits of the house's accounts, in its order, as a hat key
-   * may see them; nothing is read again for it (GET /v1/hat/limits).
+   * may see them, with each account's name and whether the house uses it for its
+   * next request at that provider; nothing is read again for it (GET /v1/hat/limits).
    */
-  houseLimits(houseId: string): AccountLimitsView[] {
+  houseLimits(houseId: string): HatLimitsView[] {
     const ids = new Set(this.requireHouse(houseId).accountIds);
     const views = this.limits.views().filter((v) => ids.has(v.accountId));
-    return [...ids].flatMap((id) => views.find((v) => v.accountId === id) ?? []);
+    const now = Date.now();
+    const inUse = new Map<ProviderId, string | null>();
+    const idInUse = (p: ProviderId) => {
+      if (!inUse.has(p)) inUse.set(p, this.accountIdInUse(houseId, p, now));
+      return inUse.get(p);
+    };
+    return [...ids].flatMap((id) => {
+      const view = views.find((v) => v.accountId === id);
+      return view ? [{ ...view, name: this.requireAccount(id).name, inUse: idInUse(view.providerId) === id }] : [];
+    });
   }
 
   refreshLimits(ids = this.accounts.map((a) => a.id), force = false) {
