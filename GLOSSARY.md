@@ -280,7 +280,7 @@ Hiding a thread until a chosen time, when it comes back. Another machine's threa
 _Avoid_: Mute, defer
 
 **Settle**:
-Marking a thread as done in the sidebar, by hand or automatically once its delivery is verified. It stays readable and can be reopened. Settling by hand releases an owned worktree that holds no work: no commits since it started, nothing uncommitted or untracked, no delivery and no running preview. A follow-up then gets a fresh worktree from the latest default branch and continues the same conversation. A worktree holding work stays allocated.
+Marking a thread as done in the sidebar, by hand or automatically once its delivery is verified. A thread can also settle itself when you ask, or one it started, through the settle_thread accio tool. It stays readable and can be reopened. Settling by hand releases an owned worktree that holds no work: no commits since it started, nothing uncommitted or untracked, no delivery and no running preview. A follow-up then gets a fresh worktree from the latest default branch and continues the same conversation. A worktree holding work stays allocated.
 _Avoid_: Archive, close, resolve
 
 **Ship**:
