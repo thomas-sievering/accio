@@ -276,7 +276,7 @@ describe('sorting hat', () => {
     expect(await hub.accessToken('work')).toBe(fresh);
   });
 
-  it('uses the account whose weekly allowance resets soonest, and moves on when it runs out', async () => {
+  it('uses the account whose allowance resets soonest, and moves on when it runs out', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     cleanup.push(async () => vi.useRealTimers());
     const { hub, auth, api, call } = await setup();
