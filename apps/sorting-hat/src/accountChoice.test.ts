@@ -10,14 +10,25 @@ const account = (id: string, ...windows: LimitWindow[]): Candidate => ({ id, sna
 
 describe('chooseAccount', () => {
   it('prefers the account whose weekly allowance resets soonest', () => {
-    const later = account('later', win('session', 10, hours(3)), win('weekly', 20, hours(100)));
-    const sooner = account('sooner', win('session', 60, hours(1)), win('weekly', 80, hours(30)));
+    const later = account('later', win('weekly', 20, hours(100)));
+    const sooner = account('sooner', win('weekly', 80, hours(30)));
     expect(chooseAccount([later, sooner], T)).toBe('sooner');
+  });
+
+  it('prefers an account with a 5-hour window while it has room, started or not', () => {
+    const weeklyOnly = account('weekly-only', win('weekly', 21, hours(48)));
+    const unstarted = account('session', win('session', 0, null), win('weekly', 1, hours(96)));
+    expect(chooseAccount([weeklyOnly, unstarted], T)).toBe('session');
+    const running = account('session', win('session', 60, hours(2)), win('weekly', 30, hours(96)));
+    expect(chooseAccount([weeklyOnly, running], T)).toBe('session');
+    const low = account('session', win('session', 96, hours(2)), win('weekly', 30, hours(96)));
+    expect(chooseAccount([weeklyOnly, low], T)).toBe('weekly-only');
+    expect(chooseAccount([weeklyOnly, low], T + 2 * 3_600_000)).toBe('session');
   });
 
   it('sets an account aside at 5% left in any general window, and returns to it once that resets', () => {
     const sooner = account('sooner', win('session', 95, hours(2)), win('weekly', 50, hours(30)));
-    const later = account('later', win('session', 10, hours(3)), win('weekly', 20, hours(100)));
+    const later = account('later', win('weekly', 20, hours(100)));
     expect(chooseAccount([sooner, later], T)).toBe('later');
     expect(chooseAccount([sooner, later], T + 2 * 3_600_000)).toBe('sooner');
     const almost = account('sooner', win('session', 94, hours(2)), win('weekly', 50, hours(30)));

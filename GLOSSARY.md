@@ -120,7 +120,7 @@ _Avoid_: Model key, access key, API key, token, secret
 One login at a provider, such as a personal Anthropic account, held by the Sorting Hat. It has a custom name, is set up independently, and can belong to several houses. An account at Anthropic is called a Claude account; an account at OpenAI is called a ChatGPT account.
 
 **Account in use**:
-The account a house's next request uses at a provider, which the Sorting Hat chooses among its signed-in accounts there. It skips accounts whose sign-in the provider has ended, and accounts with 5% or less left in any window until that window resets, and otherwise prefers the account whose weekly allowance resets soonest; the house's order breaks ties. It can change during a thread.
+The account a house's next request uses at a provider, which the Sorting Hat chooses among its signed-in accounts there. It skips accounts whose sign-in the provider has ended, and accounts with 5% or less left in any window until that window resets, and otherwise prefers the account whose next 5-hour, weekly or monthly window resets soonest, since what is left in it is lost then; the house's order breaks ties. It can change during a thread.
 _Avoid_: Login, sign-in (as a noun for the account), subscription, provider instance
 
 **Borrowing**:

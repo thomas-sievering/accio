@@ -23,8 +23,10 @@ Times are ISO 8601 strings in UTC.
   belong to several houses.
 - **Account in use**: the account a house's next request at a provider uses,
   chosen among its signed-in accounts there: accounts with 5% or less left in any
-  window are skipped until that window resets; of the rest, the one whose weekly
-  or monthly allowance resets soonest is used; the house's order breaks ties and
+  window are skipped until that window resets; of the rest, the one whose next
+  5-hour, weekly or monthly window resets soonest is used (a window not started
+  yet counts as resetting one duration from now; a tie falls to the next
+  reset); the house's order breaks ties and
   decides while no limits are known. When a provider answers 429, the Sorting
   Hat reads that account's limits again and, if the choice moves, resends the
   same request once with the next account.
