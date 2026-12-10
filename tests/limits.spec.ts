@@ -207,7 +207,8 @@ test('limits follow profiles and shared accounts through sign-in, retry, reset, 
   await expect(card('Shared ChatGPT')).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('composer.png'), fullPage: true });
 
-  // A second Claude account whose week resets sooner is used first, regardless of order.
+  // Of two Claude accounts, the one whose window resets soonest is used, regardless of order: Shared Claude's
+  // 5-hour window resets within the hour, while Unused Claude's has passed and counts as five hours away.
   await button('Close limits').click();
   await settings('Profiles');
   await page.getByRole('button', { name: /^Personal / }).click();
@@ -219,19 +220,19 @@ test('limits follow profiles and shared accounts through sign-in, retry, reset, 
   await button('Back').click();
   await button('Limits').click();
   await page.getByRole('radio', { name: 'Personal', exact: true }).click();
-  await expect(card('Unused Claude').getByText('In use', { exact: true })).toBeVisible();
-  await expect(card('Shared Claude').getByText('In use', { exact: true })).toHaveCount(0);
+  await expect(card('Shared Claude').getByText('In use', { exact: true })).toBeVisible();
+  await expect(card('Unused Claude').getByText('In use', { exact: true })).toHaveCount(0);
   await expect(card('Shared ChatGPT').getByText('In use', { exact: true })).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath('two-accounts.png'), fullPage: true });
   await page.locator('.sidebar').getByRole('button', { name: /A fixture-only turn/ }).click();
-  await expect(page.locator('.limits-chip')).toHaveAttribute('title', /^Unused Claude:/);
+  await expect(page.locator('.limits-chip')).toHaveAttribute('title', /^Shared Claude:/);
   await settings('Profiles');
   await page.getByRole('button', { name: /^Personal / }).click();
-  await expect(claudeList.getByRole('listitem')).toHaveText([/^Shared Claude/, /^Unused Claude.*In use$/]);
+  await expect(claudeList.getByRole('listitem')).toHaveText([/^Shared Claude.*In use$/, /^Unused Claude/]);
   await page.screenshot({ path: testInfo.outputPath('profile-accounts.png'), fullPage: true });
   await button('Move Unused Claude up').click();
   await button('Save').click();
   await page.getByRole('button', { name: /^Personal / }).click();
-  await expect(claudeList.getByRole('listitem')).toHaveText([/^Unused Claude.*In use$/, /^Shared Claude/]);
+  await expect(claudeList.getByRole('listitem')).toHaveText([/^Unused Claude/, /^Shared Claude.*In use$/]);
   expect(errors).toEqual([]);
 });

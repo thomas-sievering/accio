@@ -34,7 +34,7 @@ const hat = await startTestSortingHat(home, {
     if (who === 'empty') return Response.json({ five_hour: null, seven_day: null });
     const reset = new Date(Date.now() + (who === 'expired' ? -10_000 : 3600_000)).toISOString();
     const session = { utilization: who === 'unknown' ? null : who === 'expired' ? 100 : who === 'work' ? 33 : 48, resets_at: reset };
-    // 'expired' resets its week a day sooner, so a profile with both it and 'shared' prefers it.
+    // 'expired' resets its week a day sooner, but 'shared' resets its 5-hour window sooner still, so a profile with both prefers 'shared'.
     const weekly = { utilization: who === 'work' ? 100 : 28, resets_at: new Date(Date.now() + (who === 'expired' ? 1 : 2) * 86_400_000).toISOString() };
     return Response.json({ five_hour: session, seven_day: weekly,
       seven_day_breakdown: { fable: null },
