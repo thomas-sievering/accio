@@ -1,4 +1,4 @@
-import { RELAY_CLIENT_READS, RELAY_CLIENT_THREAD_ACTIONS, type BrowserSharedState, type EventName, type Events, type MethodName, type ParamsOf, type ProjectView, type RelayFrame, type RelayHubFrame, type RelaySnapshot, type ResultOf } from '@accio/protocol';
+import { RELAY_CLIENT_READS, RELAY_CLIENT_THREAD_ACTIONS, type BrowserSharedState, type EventName, type Events, type MethodName, type ParamsOf, type ProjectView, type RelayFrame, type RelayHubFrame, type RelaySnapshot, type ResultOf, applyRelayChanges, isRelayChanges } from '@accio/protocol';
 import type { AppClient, ConnectionStatus } from './rpcClient';
 import { Reconnect } from './reconnect';
 
@@ -52,6 +52,8 @@ export class HubClient implements Extract<AppClient, { browser: true }> {
   private refreshGeneration = 0;
   private online = new Set<string>();
   private snapshots = new Map<string, RelaySnapshot>();
+  /** Snapshots being fetched, so several reasons to fetch one share it. */
+  private fetching = new Map<string, Promise<void>>();
   private pending = new Map<string, Pending>();
   private listeners = new Map<EventName, Set<(value: never) => void>>();
   private statuses = new Set<(status: ConnectionStatus) => void>();
@@ -228,14 +230,25 @@ export class HubClient implements Extract<AppClient, { browser: true }> {
     for (const machine of machines) if (!before.has(machine)) {
       const link = this.link;
       const resync = this.status === 'open';
-      void this.request(machine, 'relay.snapshot', {}).then((snapshot) => {
+      void this.fetch(machine).then(() => {
         if (this.link !== link) return;
-        this.store(machine, snapshot);
         if (resync && this.online.has(machine)) {
           for (const { id } of this.snapshots.get(machine)?.threads ?? []) this.emit('thread.resync', { threadId: id });
         }
       }, () => {});
     }
+  }
+
+  /** Fetches a machine's whole snapshot, when it joins or after missing some of its changes. */
+  private fetch(machine: string): Promise<void> {
+    const running = this.fetching.get(machine);
+    if (running) return running;
+    const link = this.link;
+    const fetched = this.request(machine, 'relay.snapshot', {})
+      .then((snapshot) => { if (this.link === link) this.store(machine, snapshot); })
+      .finally(() => this.fetching.delete(machine));
+    this.fetching.set(machine, fetched);
+    return fetched;
   }
 
   private receive(text: string, stampedFrom?: string) {
@@ -267,7 +280,10 @@ export class HubClient implements Extract<AppClient, { browser: true }> {
       const pending = this.pending.get(frame.id);
       if (pending?.machine === from) pending.finish(frame.ok ? undefined : frame.error, frame.ok ? frame.result : undefined);
     } else if (frame.kind === 'event') {
-      if (frame.event === 'relay.snapshot') this.store(from, frame.data);
+      if (frame.event === 'relay.changes' && isRelayChanges(frame.data)) {
+        const next = applyRelayChanges(this.snapshots.get(from), frame.data);
+        if (next) this.store(from, next); else void this.fetch(from).catch(() => {});
+      }
       if (frame.event === 'thread.item' || frame.event === 'thread.delta') {
         const value = frame.data as Events['thread.item'] | Events['thread.delta'];
         if (this.snapshots.get(from)?.threads.some(({ id }) => id === value?.threadId)) this.emit(frame.event, value);

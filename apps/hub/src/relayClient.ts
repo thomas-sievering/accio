@@ -79,7 +79,7 @@ export class RelaySocket {
   private connect() {
     if (this.stopped || this.asleep) return;
     const url = new URL('/relay', this.url); url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
-    const ws = new WebSocket(url, { headers: { authorization: `Bearer ${this.token}` }, handshakeTimeout: 10_000, maxPayload: RELAY_FRAME_BYTES });
+    const ws = new WebSocket(url, { headers: { authorization: `Bearer ${this.token}` }, handshakeTimeout: 10_000, maxPayload: RELAY_FRAME_BYTES, perMessageDeflate: true });
     this.ws = ws;
     ws.on('open', () => { this.open = true; this.attempts = 0; keepAlive(ws); });
     ws.on('message', (data, binary) => { if (!binary && this.ws === ws) this.receive(String(data)); });

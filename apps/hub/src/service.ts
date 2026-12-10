@@ -145,7 +145,9 @@ export async function startHubService(opts: HubServiceOptions) {
   });
   const owners = new Map<WebSocket, string>();
   const browserOwners = new Map<WebSocket, string>();
-  const relay = new WebSocketServer({ noServer: true, maxPayload: RELAY_FRAME_BYTES });
+  // Thread lists are repetitive JSON: compressed, each frame shrinks to about a tenth. Context takeover
+  // (the ws default) keeps one window per socket, so small frames compress well too.
+  const relay = new WebSocketServer({ noServer: true, maxPayload: RELAY_FRAME_BYTES, perMessageDeflate: true });
   /** GLOSSARY: Relay. One socket per machine; a newer one replaces the older. */
   const relays = new Map<string, WebSocket>();
   const clientRelays = new Map<WebSocket, string>();

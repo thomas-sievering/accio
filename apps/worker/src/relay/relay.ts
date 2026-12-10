@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { JsonFile } from '@accio/persistence';
 import { RelaySocket, type RelayRequest } from '@accio/hub';
-import { RELAY_CLIENT_READS, RELAY_CLIENT_THREAD_ACTIONS, RELAY_MACHINE_METHODS, RELAY_THREAD_METHODS, type CheckoutView, type Events, type MachineView, type MethodName, type ParamsOf, type ProjectsState, type ResultOf, type RelaySnapshot, type ThreadView } from '@accio/protocol';
+import { RELAY_CLIENT_READS, RELAY_CLIENT_THREAD_ACTIONS, RELAY_MACHINE_METHODS, RELAY_THREAD_METHODS, type CheckoutView, type Events, type MachineView, type MethodName, type ParamsOf, type ProjectsState, type ResultOf, type RelaySnapshot, type ThreadView, type RelayChanges, applyRelayChanges, isRelayChanges } from '@accio/protocol';
 import { UserError, type Router } from '../rpc/router.js';
 import { CLONE_TIMEOUT_MS, httpsUrlOf, remoteUrlOf } from '../projects/git.js';
 import type { RemoteMediaKey, ThreadAssets } from '../threads/assets.js';
@@ -21,6 +21,10 @@ const NOT_RELAYED = 'Not available from another machine.';
  * hide them; as long as its threads wait before moving to the Offline shelf (web OFFLINE_GRACE_MS).
  */
 const HOLDING_GRACE_MS = 10_000;
+/** A change waits this long, so the changes made together reach the other machines together. */
+const PUSH_DELAY_MS = 50;
+/** At most one change goes out in this time: a turn ending makes several, and each costs a frame to every peer. */
+const PUSH_INTERVAL_MS = 1000;
 
 /** GLOSSARY: Relay. Another machine's projects and checkouts, while it is on the relay or only just left it. */
 export type Holding = { machineId: string; projects: ProjectsState['projects']; checkouts: ProjectsState['checkouts'] };
@@ -67,6 +71,11 @@ export class Relay {
   private boot = randomUUID();
   private seq = 0;
   private pushTimer?: ReturnType<typeof setTimeout>;
+  private pushedAt = 0;
+  /** What the snapshot numbered `seq` held, each thread as JSON, so the next one sends only what differs. */
+  private sent?: { threads: Map<string, string>; projects: string; checkouts: string };
+  /** Snapshots being fetched from other machines, so several reasons to fetch one share it. */
+  private fetching = new Map<string, Promise<void>>();
   private saveTimer?: ReturnType<typeof setTimeout>;
   /** Machines that left the relay recently, by when they left. */
   private left = new Map<string, number>();
@@ -110,8 +119,9 @@ export class Relay {
 
   /** Called with every local change to threads or projects: tells the other machines and this machine's clients. */
   localChanged() {
-    clearTimeout(this.pushTimer);
-    this.pushTimer = setTimeout(() => this.socket?.emit('*', 'relay.snapshot', this.snapshot()), 50);
+    if (this.pushTimer) return;
+    const wait = Math.max(PUSH_DELAY_MS, this.pushedAt + PUSH_INTERVAL_MS - Date.now());
+    this.pushTimer = setTimeout(() => { this.pushTimer = undefined; this.pushedAt = Date.now(); this.snapshot(); }, wait);
     this.pushTimer.unref?.();
   }
 
@@ -309,9 +319,37 @@ export class Relay {
     return this.socket.call(machineId, method, params).catch((error: Error) => { throw new UserError(error.message); });
   }
 
+  /**
+   * This machine's snapshot now. When it differs from the last one, it gets the next number and the
+   * machines and browsers on the relay are told what changed, as `relay.changes`. Nothing is sent
+   * while none is there: each fetches the whole snapshot when it arrives.
+   */
   private snapshot(): RelaySnapshot {
     const { projects, checkouts } = this.deps.projects();
-    return { threads: this.deps.threads(), projects, checkouts, version: { boot: this.boot, seq: ++this.seq } };
+    const threads = this.deps.threads();
+    const json = new Map(threads.map((thread) => [thread.id, JSON.stringify(thread)]));
+    const next = { threads: json, projects: JSON.stringify(projects), checkouts: JSON.stringify(checkouts) };
+    const sent = this.sent;
+    const changed = threads.filter((thread) => sent?.threads.get(thread.id) !== json.get(thread.id));
+    const removed = sent ? [...sent.threads.keys()].filter((id) => !json.has(id)) : [];
+    const projectsChanged = sent?.projects !== next.projects;
+    const checkoutsChanged = sent?.checkouts !== next.checkouts;
+    if (sent && !changed.length && !removed.length && !projectsChanged && !checkoutsChanged) {
+      return { threads, projects, checkouts, version: { boot: this.boot, seq: this.seq } };
+    }
+    const after = this.seq;
+    this.sent = next;
+    const version = { boot: this.boot, seq: ++this.seq };
+    if (sent && (this.online.size || this.clients.size)) {
+      this.socket?.emit('*', 'relay.changes', {
+        version, after,
+        ...(changed.length ? { threads: changed } : {}),
+        ...(removed.length ? { removed } : {}),
+        ...(projectsChanged ? { projects } : {}),
+        ...(checkoutsChanged ? { checkouts } : {}),
+      } satisfies RelayChanges);
+    }
+    return { threads, projects, checkouts, version };
   }
 
   private async serve({ from, fromKind, method, params }: RelayRequest): Promise<unknown> {
@@ -339,7 +377,12 @@ export class Relay {
 
   private receive(from: string, event: string, data: unknown) {
     if (from === this.deps.here || !this.deps.machineName(from)) return;
-    if (event === 'relay.snapshot') { this.store(from, data as RelaySnapshot); return; }
+    if (event === 'relay.changes') {
+      if (!isRelayChanges(data)) return;
+      const next = applyRelayChanges(this.remote.get(from), data);
+      if (next) this.store(from, next); else void this.fetch(from).catch(() => {});
+      return;
+    }
     if (event === 'update.changed') {
       if ((data as Events['update.changed'] | undefined)?.machineId === from) this.deps.send(event, data as Events['update.changed']);
       return;
@@ -362,14 +405,24 @@ export class Relay {
     this.announce();
     this.announceMachines();
     for (const id of joined) {
-      void this.socket?.call(id, 'relay.snapshot', {}).then((snapshot) => {
-        this.store(id, snapshot as RelaySnapshot);
+      void this.fetch(id).then(() => {
         for (const [threadId, owner] of this.observed) if (owner === id) this.deps.send('thread.resync', { threadId });
       }, () => {});
     }
     // A machine that joined after this one changed has not seen its latest threads.
     if (joined.length) this.localChanged();
     this.deps.holdingsChanged?.();
+  }
+
+  /** Fetches another machine's whole snapshot, when it joins or after missing some of its changes. */
+  private fetch(machineId: string): Promise<void> {
+    const running = this.fetching.get(machineId);
+    if (running) return running;
+    const fetched = (this.socket?.call(machineId, 'relay.snapshot', {}) ?? Promise.reject(new Error('Not on the relay.')))
+      .then((snapshot) => this.store(machineId, snapshot as RelaySnapshot))
+      .finally(() => this.fetching.delete(machineId));
+    this.fetching.set(machineId, fetched);
+    return fetched;
   }
 
   /** A machine that left keeps its projects listed a little longer, in case it is back at once. */

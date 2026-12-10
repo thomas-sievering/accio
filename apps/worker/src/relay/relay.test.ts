@@ -7,7 +7,7 @@ import { once } from 'node:events';
 import WebSocket from 'ws';
 import { afterEach, describe, expect, it } from 'vitest';
 import { startHubService } from '@accio/hub';
-import type { ThreadView } from '@accio/protocol';
+import { applyRelayChanges, type RelayChanges, type RelaySnapshot, type ThreadView } from '@accio/protocol';
 import { callAccioTools, startTestApp, startTestSortingHat, TestClient } from '../testing/testApp.js';
 import { FakeHarness, gate, replyWith } from '../testing/fakeHarness.js';
 import { fetchFrom, forgetFetchFrom } from '../testing/gitRepo.js';
@@ -37,9 +37,9 @@ describe('thread relay between machines', () => {
   }
   const remote = (threads: ThreadView[], id: string) => threads.find((t) => t.id === id);
 
-  it('serves thread work and picker reads to a paired browser but refuses machine and shared settings actions', async () => {
-    const { hub, mac } = await machines();
-    const profile = await mac.client.signedIn('Personal');
+  type Machines = Awaited<ReturnType<typeof machines>>;
+  /** A browser paired with the hub, on its relay, calling the machine. */
+  async function browser(hub: Machines['hub'], mac: Machines['mac']) {
     const machine = (await mac.client.thisMachine()).id;
     const { code } = await mac.client.call('clients.createPairingCode', {});
     const paired = await fetch(`${hub.url}/client/pair`, {
@@ -66,6 +66,13 @@ describe('thread relay between machines', () => {
         ws.send(JSON.stringify({ kind: 'request', to: machine, from: machine, fromKind: 'machine', id, method, params }));
       });
     }
+    return { ws, machine, call };
+  }
+
+  it('serves thread work and picker reads to a paired browser but refuses machine and shared settings actions', async () => {
+    const { hub, mac } = await machines();
+    const profile = await mac.client.signedIn('Personal');
+    const { ws, machine, call } = await browser(hub, mac);
     expect(await call('relay.snapshot', {})).toMatchObject({ ok: true, from: machine, fromKind: 'machine' });
     expect(await call('harnesses.list', {})).toMatchObject({ ok: true });
     expect(await call('models.list', { profileId: profile.id })).toMatchObject({ ok: true });
@@ -103,6 +110,53 @@ describe('thread relay between machines', () => {
       expect(await call(method, { machineId: machine, threadId })).toMatchObject({ ok: false, error: 'Not available from another machine.' });
     }
   });
+  it('sends the relay only what changed in a machine’s threads, compressed', async () => {
+    const { hub, mac, pc } = await machines();
+    const profile = await mac.client.signedIn('Personal');
+    const first = await mac.client.call('threads.start', { profileId: profile.id, text: 'one' });
+    const second = await mac.client.call('threads.start', { profileId: profile.id, text: 'two' });
+    await pc.client.waitFor('threads.changed', (threads) => [first.id, second.id].every((id) => remote(threads, id)?.status === 'idle'), 10_000);
+    const { ws, call } = await browser(hub, mac);
+    expect(ws.extensions).toContain('permessage-deflate');
+    const changes: RelayChanges[] = [];
+    let snapshots = 0;
+    ws.on('message', (message) => {
+      const frame = JSON.parse(String(message));
+      if (frame.kind === 'event' && frame.event === 'relay.changes') changes.push(frame.data);
+      if (frame.kind === 'event' && frame.event === 'relay.snapshot') snapshots++;
+    });
+    const before: RelaySnapshot = (await call('relay.snapshot', {})).result;
+
+    await mac.client.call('threads.rename', { threadId: first.id, title: 'Renamed' });
+    await expect.poll(() => changes.length, { timeout: 10_000 }).toBeGreaterThan(0);
+    const [change] = changes;
+    expect(change).toEqual({
+      version: { boot: before.version.boot, seq: before.version.seq + 1 }, after: before.version.seq,
+      threads: [expect.objectContaining({ id: first.id, title: 'Renamed' })],
+    });
+    expect(applyRelayChanges(before, change!)?.threads.find((t) => t.id === second.id)).toEqual(before.threads.find((t) => t.id === second.id));
+    await expect.poll(async () => remote(await pc.client.call('threads.list', {}), first.id)?.title, { timeout: 10_000 }).toBe('Renamed');
+
+    // A deleted thread goes out by its id, and the other machine drops it.
+    await mac.client.call('threads.delete', { threadId: second.id });
+    await expect.poll(() => changes.some((c) => c.removed?.includes(second.id)), { timeout: 10_000 }).toBe(true);
+    await expect.poll(async () => remote(await pc.client.call('threads.list', {}), second.id), { timeout: 10_000 }).toBeUndefined();
+    expect(snapshots).toBe(0);
+  }, 30_000);
+
+  it('fetches the whole snapshot after missing a change', async () => {
+    const { mac, pc } = await machines();
+    const profile = await mac.client.signedIn('Personal');
+    const thread = await mac.client.call('threads.start', { profileId: profile.id, text: 'one' });
+    await pc.client.waitFor('threads.changed', (threads) => remote(threads, thread.id)?.status === 'idle', 10_000);
+    // The PC's copy of the Mac's snapshot falls behind, as if it missed a change.
+    const relay = pc.app.app.connections.workspaces.get(pc.saved.id)!.relay as unknown as { remote: Map<string, RelaySnapshot> };
+    expect(relay.remote.size).toBe(1);
+    for (const [id, snapshot] of relay.remote) relay.remote.set(id, { ...snapshot, version: { ...snapshot.version, seq: snapshot.version.seq - 1 } });
+    await mac.client.call('threads.rename', { threadId: thread.id, title: 'After the gap' });
+    await expect.poll(async () => remote(await pc.client.call('threads.list', {}), thread.id)?.title, { timeout: 10_000 }).toBe('After the gap');
+  }, 30_000);
+
   /** A checkout named by its GitHub URL, added to the machine, then fetching from a bare copy beside it. */
   async function checkout(machine: { app: { home: string }; client: TestClient }, name: string, origin: string, profileId: string) {
     const home = machine.app.home;

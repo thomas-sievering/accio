@@ -34,6 +34,52 @@ export type RelaySnapshot = {
   version: { boot: string; seq: number };
 };
 
+/**
+ * What changed in a machine's snapshot since the one numbered `after`: whole changed threads,
+ * removed thread ids, and projects or checkouts only when they changed. The `relay.changes`
+ * event carries it instead of the whole snapshot; a receiver without snapshot `after` asks for
+ * the whole one with `relay.snapshot`.
+ */
+export type RelayChanges = {
+  version: RelaySnapshot['version'];
+  after: number;
+  threads?: ThreadView[];
+  removed?: string[];
+  projects?: ProjectView[];
+  checkouts?: CheckoutView[];
+};
+
+/**
+ * The snapshot after `changes`, the snapshot itself when it already has them, or undefined when the
+ * receiver missed some and needs the whole snapshot.
+ */
+export function applyRelayChanges(snapshot: RelaySnapshot | undefined, changes: RelayChanges): RelaySnapshot | undefined {
+  if (!snapshot || snapshot.version.boot !== changes.version.boot) return undefined;
+  if (snapshot.version.seq >= changes.version.seq) return snapshot;
+  if (snapshot.version.seq !== changes.after) return undefined;
+  const changed = new Map((changes.threads ?? []).map((thread) => [thread.id, thread]));
+  const removed = new Set(changes.removed ?? []);
+  const threads = snapshot.threads.flatMap((thread) => {
+    if (removed.has(thread.id)) return [];
+    const next = changed.get(thread.id);
+    changed.delete(thread.id);
+    return [next ?? thread];
+  });
+  return {
+    threads: [...changed.values(), ...threads],
+    projects: changes.projects ?? snapshot.projects,
+    checkouts: changes.checkouts ?? snapshot.checkouts,
+    version: changes.version,
+  };
+}
+
+export function isRelayChanges(value: unknown): value is RelayChanges {
+  const changes = value as RelayChanges | undefined;
+  return !!changes && typeof changes.version?.boot === 'string' && Number.isInteger(changes.version.seq) && Number.isInteger(changes.after)
+    && (changes.threads === undefined || Array.isArray(changes.threads)) && (changes.removed === undefined || Array.isArray(changes.removed))
+    && (changes.projects === undefined || Array.isArray(changes.projects)) && (changes.checkouts === undefined || Array.isArray(changes.checkouts));
+}
+
 /** A thread owned by another machine, as the viewing machine shows it. */
 export type RemoteMachine = { id: string; name: string; online: boolean };
 
