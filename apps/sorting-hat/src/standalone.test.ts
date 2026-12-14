@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { request } from 'node:http';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -233,6 +234,39 @@ describe('the standalone Sorting Hat', () => {
     expect(auth.usageReads).toHaveLength(reads);
     expect(anthropic.seen).toHaveLength(0);
     expect(chatgpt.seen).toHaveLength(0);
+  });
+
+  it('forwards a request sent with Expect: 100-continue, as curl sends bodies over 1 MB, without that header', async () => {
+    const { api, hat, anthropic, chatgpt, codex, claudeAccount } = await start();
+    const mine = await claudeAccount('Mine');
+    const gpt = await api('POST', 'accounts', { name: 'My ChatGPT', providerId: 'openai' });
+    const device = await api('POST', `accounts/${gpt.id}/sign-in`, { flow: 'device' });
+    await codex.latest.complete('chatgpt-personal');
+    expect(await api('GET', `sign-ins/${device.signInId}`)).toMatchObject({ status: 'complete' });
+    const house = await api('POST', 'houses', { name: 'Personal', accounts: { anthropic: [mine.id], openai: [gpt.id] } });
+    const key = await api('POST', 'hat-keys', { houseId: house.id, name: 'curl' });
+    const body = JSON.stringify({ model: 'claude-test', stream: false, messages: [{ role: 'user', content: 'A'.repeat(1024 * 1024 + 1) }] });
+    /** Posts as curl does: Node's fetch can't send `expect`, so this goes through node:http. */
+    const curl = (path: string) => new Promise<{ status: number; text: string }>((resolve, reject) => {
+      const req = request(`${hat.url}${path}`, { method: 'POST', headers: { authorization: `Bearer ${key.secret}`, 'content-type': 'application/json', 'content-length': Buffer.byteLength(body), expect: '100-continue' } }, async (res) => {
+        let text = '';
+        for await (const c of res) text += c;
+        resolve({ status: res.statusCode!, text });
+      });
+      req.on('error', reject).on('continue', () => req.end(body));
+    });
+
+    const claudeRes = await curl('/v1/messages');
+    expect(claudeRes.status).toBe(200);
+    expect(JSON.parse(claudeRes.text)).toMatchObject({ content: [{ text: 'Hello from the fake provider.' }] });
+    expect(anthropic.seen.at(-1)!.body).toBe(body);
+    expect(anthropic.seen.at(-1)!.headers.expect).toBeUndefined();
+
+    const codexRes = await curl('/openai/responses');
+    expect(codexRes.status).toBe(200);
+    expect(codexRes.text).toContain('Hello from the fake ChatGPT.');
+    expect(chatgpt.seen.at(-1)!.body).toBe(body);
+    expect(chatgpt.seen.at(-1)!.headers.has('expect')).toBe(false);
   });
 
   it('forwards large image-bearing requests unchanged and refuses bodies over the limit with 413', async () => {

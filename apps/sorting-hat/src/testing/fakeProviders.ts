@@ -134,6 +134,8 @@ export function fakeChatGPT() {
   const control = { hold: false };
   const fetch: Fetch = async (url, init) => {
     const headers = new Headers(init?.headers);
+    // As Node's fetch does: it refuses to send an `expect` header.
+    if (headers.has('expect')) throw new TypeError('fetch failed', { cause: new Error('expect header not supported') });
     const body = new TextDecoder().decode(init?.body as Uint8Array);
     seen.push({ url: String(url), headers, body });
     if (control.hold) {

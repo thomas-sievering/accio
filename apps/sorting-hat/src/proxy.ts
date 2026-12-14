@@ -13,10 +13,15 @@ const OAUTH_BETA = 'oauth-2025-04-20';
 /** The Sorting Hat's own route for the limits of a hat key's house; answered here, never forwarded. */
 const HAT_LIMITS = '/v1/hat/limits';
 
-/** Headers that belong to one hop, or that carry the caller's credentials. */
+/**
+ * Headers that belong to one hop, or that carry the caller's credentials.
+ * `expect` is one hop's too: curl sends `Expect: 100-continue` with bodies over
+ * 1 MB, and Node's fetch refuses to send a request carrying it.
+ */
 const DROP_REQUEST = new Set([
   'host',
   'connection',
+  'expect',
   'content-length',
   'authorization',
   'x-api-key',
